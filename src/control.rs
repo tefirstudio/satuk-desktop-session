@@ -7,6 +7,7 @@ use std::process::Command;
 use std::time::Duration;
 
 pub const REQUEST: &str = "logout";
+pub const LOCK_REQUEST: &str = "lock";
 const REQUEST_BUFFER: usize = 128;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -113,6 +114,7 @@ impl PowerAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlAction {
     Logout,
+    Lock,
     Ignore,
 }
 
@@ -247,6 +249,13 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "Id=42\n");
         assert_eq!(executor.calls.len(), 1);
         assert_eq!(executor.calls[0].1, ["show-session", "self"]);
+    }
+
+    #[test]
+    fn control_requests_cover_logout_and_lock() {
+        assert_eq!(REQUEST, "logout");
+        assert_eq!(LOCK_REQUEST, "lock");
+        assert_ne!(REQUEST, LOCK_REQUEST);
     }
 
     #[test]

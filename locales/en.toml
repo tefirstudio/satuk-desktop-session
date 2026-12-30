@@ -1,0 +1,32 @@
+[help]
+usage = """Usage: satuk-session <command> [options]
+
+Commands:
+  wayland               Start the Satuk session on Wayland
+  x11                   Start the Satuk session on X11
+  plan <wayland|x11>    Print the startup graph as JSON without starting anything
+  logout                Ask the running Satuk session to log out
+  lock                  Lock the session (loginctl lock-session)
+  suspend               Suspend the system (systemctl suspend)
+  reboot                Reboot the system (systemctl reboot)
+  poweroff              Power off the system (systemctl poweroff)
+
+Session options:
+  --ready-timeout-ms <ms>          Deadline for window manager readiness (default 15000)
+  --stop-timeout-ms <ms>           Per-process stop timeout during logout (default 5000)
+  --shell-restarts <count>         Shell restarts allowed within the window (default 3)
+  --shell-restart-window-ms <ms>   Window for the shell restart limit (default 60000)
+"""
+
+[error]
+unknown_command = "Unknown command: {command}"
+missing_session_type = "Missing session type; use wayland or x11"
+invalid_session_type = "Invalid session type: {session}"
+missing_argument = "Missing value for the {option} option"
+invalid_number = "Invalid number for the {option} option: {value}"
+unknown_option = "Unknown option: {option}"
+missing_runtime_directory = "XDG_RUNTIME_DIR is not set; the session control socket cannot be reached"
+not_in_session = "SATUK_NAMESPACE is not set; this command must run inside a Satuk session"
+logout_failed = "Could not reach the session control socket: {path}"
+action_failed = "{program} failed with exit code {code}"
+action_unavailable = "{program} could not be run: {error}"

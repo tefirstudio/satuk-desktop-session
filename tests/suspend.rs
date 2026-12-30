@@ -68,7 +68,7 @@ fn write_bus_config(root: &Path, listen: &Path) -> PathBuf {
     fs::write(
         &config,
         format!(
-            "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig>\n  <type>session</type>\n  <listen>unix:path={}</listen>\n  <auth>EXTERNAL</auth>\n  <policy context=\"default\">\n    <allow own=\"*\"/>\n    <allow send_type=\"method_call\"/>\n    <allow send_type=\"method_return\"/>\n    <allow send_type=\"error\"/>\n    <allow send_type=\"signal\"/>\n  </policy>\n</busconfig>\n",
+            "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig>\n  <type>session</type>\n  <listen>unix:path={}</listen>\n  <auth>EXTERNAL</auth>\n  <policy context=\"default\">\n    <allow send_destination=\"*\" eavesdrop=\"true\"/>\n    <allow eavesdrop=\"true\"/>\n    <allow own=\"*\"/>\n  </policy>\n</busconfig>\n",
             listen.display()
         ),
     )
@@ -76,8 +76,16 @@ fn write_bus_config(root: &Path, listen: &Path) -> PathBuf {
     config
 }
 
-fn spawn_bus(root: &Path) -> Option<BusGuard> {
+fn dbus_daemon_available() -> bool {
+    Command::new("dbus-daemon")
+        .arg("--version")
+        .output()
+        .is_ok()
+}
+
+fn spawn_bus(root: &Path) -> BusGuard {
     let listen = root.join("run").join("bus");
+    fs::create_dir_all(listen.parent().expect("listen parent")).expect("bus run directory");
     let config = write_bus_config(root, &listen);
     let mut child = Command::new("dbus-daemon")
         .arg(format!("--config-file={}", config.display()))
@@ -88,8 +96,8 @@ fn spawn_bus(root: &Path) -> Option<BusGuard> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
-    let stdout = child.stdout.take()?;
+        .expect("start the private dbus-daemon");
+    let stdout = child.stdout.take().expect("daemon stdout");
     let (sender, receiver) = channel::<String>();
     thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
@@ -99,15 +107,15 @@ fn spawn_bus(root: &Path) -> Option<BusGuard> {
         }
     });
     match receiver.recv_timeout(Duration::from_secs(5)) {
-        Ok(address) if !address.is_empty() => Some(BusGuard {
+        Ok(address) if !address.is_empty() => BusGuard {
             child,
             address,
             config,
-        }),
+        },
         _ => {
             let _ = child.kill();
             let _ = child.wait();
-            None
+            panic!("the private dbus-daemon never printed its address");
         }
     }
 }
@@ -266,10 +274,11 @@ fn event_labels(text: &str, event: &str) -> Vec<String> {
 
 #[test]
 fn suspend_stops_and_restarts_sensitive_entries_in_order_and_locks() {
-    let root = common::make_temp_dir("suspend-order");
-    let Some(bus) = spawn_bus(&root) else {
+    if !dbus_daemon_available() {
         return;
-    };
+    }
+    let root = common::make_temp_dir("suspend-order");
+    let bus = spawn_bus(&root);
     let layout = make_layout(&root);
     let mut pid_files: Vec<PathBuf> = Vec::new();
     let mut markers: Vec<PathBuf> = Vec::new();
@@ -315,6 +324,11 @@ fn suspend_stops_and_restarts_sensitive_entries_in_order_and_locks() {
     assert!(
         wait_timeline_contains(&layout, "\"event\":\"ready\"", WAIT_LIMIT),
         "the session never became ready"
+    );
+    assert!(
+        wait_timeline_contains(&layout, "\"event\":\"suspend-subscribed\"", WAIT_LIMIT),
+        "the suspend feed never subscribed: {}",
+        read_timeline(&layout)
     );
     let original_pids: Vec<Option<u32>> = pid_files
         .iter()
@@ -451,10 +465,11 @@ fn an_unreachable_bus_degrades_exactly_once() {
 
 #[test]
 fn a_skip_policy_never_locks_on_suspend() {
-    let root = common::make_temp_dir("suspend-skip");
-    let Some(bus) = spawn_bus(&root) else {
+    if !dbus_daemon_available() {
         return;
-    };
+    }
+    let root = common::make_temp_dir("suspend-skip");
+    let bus = spawn_bus(&root);
     let layout = make_layout(&root);
     let sensitive_pid = root.join("solo.pid");
     let sensitive_marker = root.join("solo.marker");
@@ -476,6 +491,11 @@ fn a_skip_policy_never_locks_on_suspend() {
     assert!(
         wait_timeline_contains(&layout, "\"event\":\"ready\"", WAIT_LIMIT),
         "the session never became ready"
+    );
+    assert!(
+        wait_timeline_contains(&layout, "\"event\":\"suspend-subscribed\"", WAIT_LIMIT),
+        "the suspend feed never subscribed: {}",
+        read_timeline(&layout)
     );
     assert!(
         common::wait_until(|| sensitive_marker.exists(), WAIT_LIMIT),

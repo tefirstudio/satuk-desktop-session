@@ -787,6 +787,9 @@ impl Session {
                     ControlAction::Lock => self.handle_lock_request(),
                     ControlAction::Ignore => {}
                 },
+                Ok(SessionEvent::Suspend(SleepEvent::Online)) => {
+                    self.timeline.emit("suspend", "suspend-subscribed", None);
+                }
                 Ok(SessionEvent::Suspend(SleepEvent::Prepare(true))) => self.prepare_suspend(),
                 Ok(SessionEvent::Suspend(SleepEvent::Prepare(false))) => self.resume_suspend(),
                 Ok(SessionEvent::Suspend(SleepEvent::Offline)) => {

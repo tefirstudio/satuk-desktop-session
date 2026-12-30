@@ -74,6 +74,7 @@ impl PrepareSource for LogindSignals {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SleepEvent {
+    Online,
     Prepare(bool),
     Offline,
 }
@@ -85,6 +86,9 @@ pub fn feed(
 ) {
     if source.subscribe(address).is_err() {
         sink(SleepEvent::Offline);
+        return;
+    }
+    if !sink(SleepEvent::Online) {
         return;
     }
     loop {
@@ -223,8 +227,12 @@ mod tests {
         });
         drop(sender);
         assert_eq!(
-            collect(receiver, 3),
-            [SleepEvent::Prepare(true), SleepEvent::Prepare(false)]
+            collect(receiver, 4),
+            [
+                SleepEvent::Online,
+                SleepEvent::Prepare(true),
+                SleepEvent::Prepare(false)
+            ]
         );
 
         let (sender, receiver) = channel();

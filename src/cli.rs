@@ -1,12 +1,28 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::thread;
+use std::time::Duration;
 
 use crate::control::{self, Executor, PowerAction, SystemExecutor};
 use crate::environment;
+use crate::ipc;
 use crate::locale::{Catalog, Locale};
 use crate::lock::{self, LockOutcome, LogindBus};
 use crate::plan::{self, SessionType};
+use crate::ready;
 use crate::supervision::{self, Flags};
+use crate::suspend::{self, PrepareSource};
+
+const PLAN_PING_TIMEOUT: Duration = Duration::from_millis(250);
+const PLAN_SUSPEND_TIMEOUT: Duration = Duration::from_secs(3);
+const PLAN_PING_ID: u64 = 1;
+
+const PROBE_OUTCOME_PING: &str = "ping";
+const PROBE_OUTCOME_SOCKET: &str = "socket";
+const PROBE_OUTCOME_UNAVAILABLE: &str = "unavailable";
+const SUSPEND_OUTCOME_READY: &str = "ready";
+const SUSPEND_OUTCOME_DEGRADED: &str = "degraded";
 
 pub fn run(arguments: &[OsString]) -> i32 {
     let locale = crate::locale::detect_from_environment();
@@ -42,6 +58,8 @@ pub fn run(arguments: &[OsString]) -> i32 {
             match SessionType::parse(&text) {
                 Some(session_type) => {
                     let plan = plan::build(session_type, supervision::DEFAULT_READY_TIMEOUT_MS);
+                    let plan =
+                        plan::with_dry_run_outcomes(plan, dry_run_probe(), dry_run_suspend());
                     let json = serde_json::to_string_pretty(&plan).unwrap_or_default();
                     println!("{json}");
                     0
@@ -72,6 +90,42 @@ pub fn run(arguments: &[OsString]) -> i32 {
             eprintln!("{message}");
             1
         }
+    }
+}
+
+fn dry_run_probe() -> &'static str {
+    let Some(raw) = std::env::var_os("SATUK_SOCKET").filter(|value| !value.is_empty()) else {
+        return PROBE_OUTCOME_UNAVAILABLE;
+    };
+    let path = PathBuf::from(raw);
+    if ipc::ping(&path, PLAN_PING_ID, PLAN_PING_TIMEOUT).is_ok() {
+        return PROBE_OUTCOME_PING;
+    }
+    if ready::try_connect(&path) {
+        PROBE_OUTCOME_SOCKET
+    } else {
+        PROBE_OUTCOME_UNAVAILABLE
+    }
+}
+
+fn dry_run_suspend() -> &'static str {
+    let address = std::env::var("DBUS_SYSTEM_BUS_ADDRESS")
+        .ok()
+        .filter(|value| !value.is_empty());
+    let (sender, receiver) = channel();
+    thread::spawn(move || {
+        let mut source = suspend::LogindSignals::default();
+        let outcome = if source.subscribe(address.as_deref()).is_ok() {
+            SUSPEND_OUTCOME_READY
+        } else {
+            SUSPEND_OUTCOME_DEGRADED
+        };
+        let _ = sender.send(outcome);
+    });
+    match receiver.recv_timeout(PLAN_SUSPEND_TIMEOUT) {
+        Ok(outcome) => outcome,
+        Err(RecvTimeoutError::Timeout) => SUSPEND_OUTCOME_DEGRADED,
+        Err(RecvTimeoutError::Disconnected) => SUSPEND_OUTCOME_DEGRADED,
     }
 }
 

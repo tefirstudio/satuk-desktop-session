@@ -15,11 +15,13 @@ use signal_hook::iterator::Signals;
 use crate::autostart::{self, ResolvedAutostart, SkippedEntry};
 use crate::control::{self, ControlAction};
 use crate::environment;
+use crate::ipc;
 use crate::launch::{self, ParsedCommand};
 use crate::locale::Locale;
 use crate::lock::{self, LogindBus};
 use crate::plan::SessionType;
 use crate::ready;
+use crate::suspend::{self, Coordinator, SleepEvent, SuspendHost};
 use crate::timeline::Timeline;
 
 pub const DEFAULT_READY_TIMEOUT_MS: u64 = 15_000;
@@ -28,6 +30,8 @@ pub const DEFAULT_SHELL_RESTARTS: u64 = 3;
 pub const DEFAULT_SHELL_RESTART_WINDOW_MS: u64 = 60_000;
 
 const PROBE_WINDOW: Duration = Duration::from_secs(1);
+const PING_WINDOW: Duration = Duration::from_millis(500);
+const PING_REQUEST_ID: u64 = 1;
 const LOOP_TICK: Duration = Duration::from_secs(30);
 const MAX_KILL_ATTEMPTS: u32 = 3;
 
@@ -59,6 +63,7 @@ enum SessionEvent {
     },
     Signal(i32),
     Control(std::os::unix::net::UnixStream),
+    Suspend(SleepEvent),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,7 +116,7 @@ enum WmWaitOutcome {
 }
 
 enum ProbeOutcome {
-    Stable,
+    Stable(&'static str),
     ShellGaveUp,
     Logout(&'static str),
 }
@@ -136,6 +141,7 @@ struct Session {
     stage: &'static str,
     logging_out: bool,
     kill_used: bool,
+    coordinator: Coordinator,
 }
 
 pub fn run_session(session_type: SessionType, flags: Flags) -> i32 {
@@ -217,6 +223,8 @@ pub fn run_session(session_type: SessionType, flags: Flags) -> i32 {
         }
     };
 
+    let suspend_lock =
+        suspend::lock_policy(std::env::var(suspend::LOCK_POLICY_ENV).ok().as_deref());
     let mut session = Session {
         session_type,
         flags,
@@ -237,6 +245,7 @@ pub fn run_session(session_type: SessionType, flags: Flags) -> i32 {
         stage: "wm",
         logging_out: false,
         kill_used: false,
+        coordinator: suspend::Coordinator::new(suspend_lock),
     };
     let code = session.execute();
     session.finish(code)
@@ -427,8 +436,12 @@ impl Session {
                 .find(|record| record.role == Role::Shell)
                 .map(|record| record.pid);
             match self.run_probe(wm_pid, shell_pid) {
-                ProbeOutcome::Stable => {
-                    self.timeline.emit("probe", "probe-passed", None);
+                ProbeOutcome::Stable(level) => {
+                    self.timeline.emit(
+                        "probe",
+                        "probe-passed",
+                        Some(serde_json::json!({ "level": level })),
+                    );
                 }
                 ProbeOutcome::ShellGaveUp => {
                     self.timeline.emit("probe", "probe-degraded", None);
@@ -453,7 +466,39 @@ impl Session {
         self.timeline.emit("ready", "ready", None);
 
         self.stage = "supervise";
+        self.start_suspend_feed();
         self.supervise()
+    }
+
+    fn start_suspend_feed(&mut self) {
+        let address = std::env::var("DBUS_SYSTEM_BUS_ADDRESS")
+            .ok()
+            .filter(|value| !value.is_empty());
+        let sender = self.sender.clone();
+        let _ = thread::Builder::new()
+            .name("suspend".to_string())
+            .spawn(move || {
+                let mut source = suspend::LogindSignals::default();
+                suspend::feed(&mut source, address.as_deref(), |event| {
+                    sender.send(SessionEvent::Suspend(event)).is_ok()
+                });
+            });
+    }
+
+    fn prepare_suspend(&mut self) {
+        let mut coordinator = std::mem::take(&mut self.coordinator);
+        self.stage = "suspend";
+        coordinator.entering_sleep(self);
+        self.stage = "supervise";
+        self.coordinator = coordinator;
+    }
+
+    fn resume_suspend(&mut self) {
+        let mut coordinator = std::mem::take(&mut self.coordinator);
+        self.stage = "suspend";
+        coordinator.woke_up(self);
+        self.stage = "supervise";
+        self.coordinator = coordinator;
     }
 
     fn wait_wm_ready(&mut self, wm_pid: u32, deadline: Instant) -> WmWaitOutcome {
@@ -496,6 +541,7 @@ impl Session {
                     ControlAction::Lock => self.handle_lock_request(),
                     ControlAction::Ignore => {}
                 },
+                Ok(SessionEvent::Suspend(_)) => {}
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return WmWaitOutcome::Timeout,
             }
@@ -538,22 +584,37 @@ impl Session {
                     ControlAction::Lock => self.handle_lock_request(),
                     ControlAction::Ignore => {}
                 },
+                Ok(SessionEvent::Suspend(_)) => {}
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
         let socket = self.wm_socket.clone();
         match socket {
-            Some(path) => {
-                if ready::try_connect(&path) {
-                    ProbeOutcome::Stable
-                } else {
-                    ProbeOutcome::Logout("wm-exit")
+            Some(path) => match ipc::ping(&path, PING_REQUEST_ID, PING_WINDOW) {
+                Ok(()) => ProbeOutcome::Stable("ping"),
+                Err(failure) => {
+                    let mut detail = serde_json::json!({ "reason": failure.reason() });
+                    if let Some(code) = failure.code() {
+                        detail["code"] = serde_json::json!(code);
+                    }
+                    self.timeline
+                        .emit("probe", "probe-ping-failed", Some(detail));
+                    if ready::try_connect(&path) {
+                        ProbeOutcome::Stable("socket")
+                    } else {
+                        ProbeOutcome::Logout("wm-exit")
+                    }
                 }
-            }
+            },
             None => {
+                self.timeline.emit(
+                    "probe",
+                    "probe-ping-failed",
+                    Some(serde_json::json!({ "reason": "no-socket" })),
+                );
                 if self.processes.iter().any(|record| record.pid == wm_pid) {
-                    ProbeOutcome::Stable
+                    ProbeOutcome::Stable("liveness")
                 } else {
                     ProbeOutcome::Logout("wm-exit")
                 }
@@ -620,6 +681,9 @@ impl Session {
             );
         }
         for entry in resolved {
+            if entry.suspend_sensitive {
+                self.coordinator.watch(entry.clone());
+            }
             match entry.delay {
                 Some(delay) => {
                     self.timeline.emit(
@@ -723,6 +787,14 @@ impl Session {
                     ControlAction::Lock => self.handle_lock_request(),
                     ControlAction::Ignore => {}
                 },
+                Ok(SessionEvent::Suspend(SleepEvent::Online)) => {
+                    self.timeline.emit("suspend", "suspend-subscribed", None);
+                }
+                Ok(SessionEvent::Suspend(SleepEvent::Prepare(true))) => self.prepare_suspend(),
+                Ok(SessionEvent::Suspend(SleepEvent::Prepare(false))) => self.resume_suspend(),
+                Ok(SessionEvent::Suspend(SleepEvent::Offline)) => {
+                    self.timeline.emit("suspend", "suspend-degraded", None);
+                }
                 Err(RecvTimeoutError::Timeout) => {
                     self.fire_pending_launches();
                 }
@@ -812,6 +884,7 @@ impl Session {
                 Ok(SessionEvent::Control(mut stream)) => {
                     control::respond(&mut stream, "busy");
                 }
+                Ok(SessionEvent::Suspend(_)) => {}
                 Err(RecvTimeoutError::Timeout) => {
                     let now = Instant::now();
                     let due: Vec<u32> = self
@@ -991,6 +1064,20 @@ impl Session {
         lock::perform(&mut self.executor, &mut bus, &self.timeline);
     }
 
+    fn stop_live_label(&mut self, label: &str) -> bool {
+        let pids: Vec<u32> = self
+            .processes
+            .iter()
+            .filter(|record| matches!(&record.role, Role::Autostart(name) if name == label))
+            .map(|record| record.pid)
+            .collect();
+        if pids.is_empty() {
+            return false;
+        }
+        self.stop_processes(&pids);
+        true
+    }
+
     fn handle_control(&self, stream: &mut std::os::unix::net::UnixStream) -> ControlAction {
         match control::read_request(stream) {
             Ok(request) if request == control::REQUEST => {
@@ -1022,6 +1109,24 @@ impl Session {
             Some(serde_json::json!({ "code": code })),
         );
         code
+    }
+}
+
+impl SuspendHost for Session {
+    fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+
+    fn stop_label(&mut self, label: &str) -> bool {
+        self.stop_live_label(label)
+    }
+
+    fn relaunch(&mut self, entry: &ResolvedAutostart) {
+        self.launch_entry(entry.clone());
+    }
+
+    fn lock(&mut self) {
+        self.handle_lock_request();
     }
 }
 

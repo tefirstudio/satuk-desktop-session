@@ -102,6 +102,26 @@ fn entry_without_try_exec_is_accepted() {
 }
 
 #[test]
+fn suspend_sensitive_flag_follows_the_desktop_key() {
+    let (resolved, _) = plan_for(user_dir("."));
+    let sensitive = resolved
+        .iter()
+        .find(|entry| entry.label == "suspend-sensitive.desktop")
+        .expect("suspend sensitive entry");
+    assert!(sensitive.suspend_sensitive);
+    let insensitive = resolved
+        .iter()
+        .find(|entry| entry.label == "suspend-insensitive.desktop")
+        .expect("suspend insensitive entry");
+    assert!(!insensitive.suspend_sensitive);
+    let plain = resolved
+        .iter()
+        .find(|entry| entry.label == "plain.desktop")
+        .expect("plain entry");
+    assert!(!plain.suspend_sensitive);
+}
+
+#[test]
 fn quoted_exec_with_field_codes_parses() {
     let (resolved, _) = plan_for(user_dir("."));
     let quoted = resolved

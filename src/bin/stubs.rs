@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
@@ -26,6 +26,8 @@ fn main() {
         Some("wm") => run_wm(arguments.get(1)),
         Some("wm-exit") => {}
         Some("wm-quit") => run_wm_quit(arguments.get(1), arguments.get(2)),
+        Some("wm-silent") => run_wm_silent(arguments.get(1), false),
+        Some("wm-garbage") => run_wm_silent(arguments.get(1), true),
         Some("shell") => run_shell(arguments.get(1), arguments.get(2)),
         Some("shell-ignore-term") => run_shell_ignore_term(arguments.get(1), arguments.get(2)),
         Some("autoshell") => run_shell(arguments.get(1), arguments.get(2)),
@@ -98,6 +100,20 @@ fn run_wm_quit(pid_file: Option<&String>, delay_ms: Option<&String>) {
     let delay: u64 = delay_ms.and_then(|value| value.parse().ok()).unwrap_or(300);
     thread::sleep(Duration::from_millis(delay));
     drop(listener);
+}
+
+fn run_wm_silent(pid_file: Option<&String>, garbage: bool) {
+    write_pid(pid_file);
+    let listener = bind_wm_socket();
+    let mut held: Vec<UnixStream> = Vec::new();
+    for stream in listener.incoming().flatten() {
+        let mut stream = stream;
+        if garbage {
+            let _ = stream.write_all(b"definitely not a frame\n");
+            let _ = stream.flush();
+        }
+        held.push(stream);
+    }
 }
 
 fn run_shell(pid_file: Option<&String>, marker: Option<&String>) {

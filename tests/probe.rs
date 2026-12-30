@@ -64,7 +64,7 @@ fn evidence_wm() -> Option<PathBuf> {
         }
     }
     let candidate = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../evidence/20261229T231002Z/sessionstack/satuk-x11");
+        .join(std::env::var("SATUK_SESSION_BIN").unwrap_or_else(|_| String::from("satuk-x11")));
     candidate.canonicalize().ok()
 }
 

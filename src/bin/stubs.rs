@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
@@ -6,7 +7,21 @@ use std::thread;
 use std::time::Duration;
 
 fn main() {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let invoked: Vec<String> = std::env::args().collect();
+    let program = invoked
+        .first()
+        .map(|path| {
+            Path::new(path)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let arguments: Vec<String> = invoked.into_iter().skip(1).collect();
+    if program == "loginctl" {
+        run_loginctl(&arguments);
+        return;
+    }
     match arguments.first().map(String::as_str) {
         Some("wm") => run_wm(arguments.get(1)),
         Some("wm-exit") => {}
@@ -15,6 +30,34 @@ fn main() {
         Some("shell-ignore-term") => run_shell_ignore_term(arguments.get(1), arguments.get(2)),
         Some("autoshell") => run_shell(arguments.get(1), arguments.get(2)),
         _ => {}
+    }
+}
+
+fn run_loginctl(arguments: &[String]) {
+    if let Some(record) = std::env::var_os("SATUK_LOGINCTL_RECORD") {
+        let line = arguments.join(" ");
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(record)
+            .expect("open loginctl record file");
+        let _ = writeln!(file, "{line}");
+    }
+    match arguments.first().map(String::as_str) {
+        Some("lock-session") => {
+            if std::env::var_os("SATUK_LOGINCTL_LOCK_FAIL").is_some() {
+                std::process::exit(1);
+            }
+            std::process::exit(0);
+        }
+        Some("show-session") => match std::env::var_os("SATUK_LOGINCTL_SESSION_ID") {
+            Some(id) if !id.is_empty() => {
+                println!("Id={}", id.to_string_lossy());
+                std::process::exit(0);
+            }
+            _ => std::process::exit(1),
+        },
+        _ => std::process::exit(1),
     }
 }
 

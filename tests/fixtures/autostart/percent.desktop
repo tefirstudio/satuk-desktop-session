@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Percent App
+Exec=echo 100%%

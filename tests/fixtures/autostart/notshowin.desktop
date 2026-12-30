@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Notshowin App
+Exec=notshowin-app
+NotShowIn=Satuk;

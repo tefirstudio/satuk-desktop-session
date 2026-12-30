@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Delayed App
+Exec=delayed-app
+X-GNOME-Autostart-Delay=2

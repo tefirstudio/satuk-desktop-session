@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Atfile App
+Exec=@prefix@ real-app --go

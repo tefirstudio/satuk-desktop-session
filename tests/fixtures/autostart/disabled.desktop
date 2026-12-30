@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Disabled App
+Exec=disabled-app
+X-GNOME-Autostart-enabled=false

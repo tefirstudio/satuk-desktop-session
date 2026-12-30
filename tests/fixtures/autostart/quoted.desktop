@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Quoted App
+Exec="/opt/app dir/quoted" --flag %F rest

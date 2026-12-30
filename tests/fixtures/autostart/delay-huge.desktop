@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Huge Delay App
+Exec=huge-delay-app
+X-GNOME-Autostart-Delay=600

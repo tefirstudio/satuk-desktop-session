@@ -6,7 +6,7 @@ Commands:
   x11                   Start the Satuk session on X11
   plan <wayland|x11>    Print the startup graph as JSON without starting anything
   logout                Ask the running Satuk session to log out
-  lock                  Lock the session (loginctl lock-session)
+  lock                  Lock the session through logind with a loginctl fallback
   suspend               Suspend the system (systemctl suspend)
   reboot                Reboot the system (systemctl reboot)
   poweroff              Power off the system (systemctl poweroff)
@@ -28,5 +28,6 @@ unknown_option = "Unknown option: {option}"
 missing_runtime_directory = "XDG_RUNTIME_DIR is not set; the session control socket cannot be reached"
 not_in_session = "SATUK_NAMESPACE is not set; this command must run inside a Satuk session"
 logout_failed = "Could not reach the session control socket: {path}"
+lock_unavailable = "loginctl could not be run; the session was not locked"
 action_failed = "{program} failed with exit code {code}"
 action_unavailable = "{program} could not be run: {error}"

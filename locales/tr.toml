@@ -6,7 +6,7 @@ Komutlar:
   x11                   Satuk oturumunu X11 üzerinde başlatır
   plan <wayland|x11>    Başlangıç grafiğini hiçbir şeyi başlatmadan JSON olarak yazdırır
   logout                Çalışan Satuk oturumundan çıkış ister
-  lock                  Oturumu kilitler (loginctl lock-session)
+  lock                  Oturumu logind üzerinden kilitler, loginctl ile yedekler
   suspend               Sistemi askıya alır (systemctl suspend)
   reboot                Sistemi yeniden başlatır (systemctl reboot)
   poweroff              Sistemi kapatır (systemctl poweroff)
@@ -28,5 +28,6 @@ unknown_option = "Bilinmeyen seçenek: {option}"
 missing_runtime_directory = "XDG_RUNTIME_DIR tanımlı değil; oturum denetim soketine ulaşılamıyor"
 not_in_session = "SATUK_NAMESPACE tanımlı değil; bu komut bir Satuk oturumu içinde çalışmalı"
 logout_failed = "Oturum denetim soketine ulaşılamadı: {path}"
+lock_unavailable = "loginctl çalıştırılamadı; oturum kilitlenemedi"
 action_failed = "{program} şu çıkış koduyla başarısız oldu: {code}"
 action_unavailable = "{program} çalıştırılamadı: {error}"

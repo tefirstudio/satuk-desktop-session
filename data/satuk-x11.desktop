@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Satuk (X11)
+Name[tr]=Satuk (X11)
+Comment=Satuk Desktop session on X11
+Comment[tr]=X11 üzerinde Satuk Masaüstü oturumu
+Exec=satuk-session x11
+TryExec=satuk-session
+DesktopNames=Satuk

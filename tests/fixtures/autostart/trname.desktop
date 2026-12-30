@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Fancy App
+Name[tr]=Şık Uygulama
+Comment=Fancy application
+Comment[tr]=Şık uygulama
+Exec=fancy-app

@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Present Tool
+Exec=present-tool --serve
+TryExec=present-tool

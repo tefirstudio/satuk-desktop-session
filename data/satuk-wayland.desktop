@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Satuk (Wayland)
+Name[tr]=Satuk (Wayland)
+Comment=Satuk Desktop session on Wayland
+Comment[tr]=Wayland üzerinde Satuk Masaüstü oturumu
+Exec=satuk-session wayland
+TryExec=satuk-session
+DesktopNames=Satuk

@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Plain App
+Exec=plain-app --start

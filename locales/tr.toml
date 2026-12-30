@@ -1,0 +1,32 @@
+[help]
+usage = """Kullanım: satuk-session <komut> [seçenekler]
+
+Komutlar:
+  wayland               Satuk oturumunu Wayland üzerinde başlatır
+  x11                   Satuk oturumunu X11 üzerinde başlatır
+  plan <wayland|x11>    Başlangıç grafiğini hiçbir şeyi başlatmadan JSON olarak yazdırır
+  logout                Çalışan Satuk oturumundan çıkış ister
+  lock                  Oturumu kilitler (loginctl lock-session)
+  suspend               Sistemi askıya alır (systemctl suspend)
+  reboot                Sistemi yeniden başlatır (systemctl reboot)
+  poweroff              Sistemi kapatır (systemctl poweroff)
+
+Oturum seçenekleri:
+  --ready-timeout-ms <ms>          Pencere yöneticisinin hazır olma sınırı (varsayılan 15000)
+  --stop-timeout-ms <ms>           Oturum kapanırken süreç başına durdurma sınırı (varsayılan 5000)
+  --shell-restarts <sayı>          Pencere içinde izin verilen kabuk yeniden başlatması (varsayılan 3)
+  --shell-restart-window-ms <ms>   Kabuk yeniden başlatma penceresi (varsayılan 60000)
+"""
+
+[error]
+unknown_command = "Bilinmeyen komut: {command}"
+missing_session_type = "Oturum türü eksik; wayland veya x11 kullanın"
+invalid_session_type = "Geçersiz oturum türü: {session}"
+missing_argument = "{option} seçeneği için değer eksik"
+invalid_number = "{option} seçeneği için geçersiz sayı: {value}"
+unknown_option = "Bilinmeyen seçenek: {option}"
+missing_runtime_directory = "XDG_RUNTIME_DIR tanımlı değil; oturum denetim soketine ulaşılamıyor"
+not_in_session = "SATUK_NAMESPACE tanımlı değil; bu komut bir Satuk oturumu içinde çalışmalı"
+logout_failed = "Oturum denetim soketine ulaşılamadı: {path}"
+action_failed = "{program} şu çıkış koduyla başarısız oldu: {code}"
+action_unavailable = "{program} çalıştırılamadı: {error}"

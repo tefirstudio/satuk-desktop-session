@@ -241,7 +241,7 @@ mod tests {
     fn capture_returns_recorded_stdout_without_execution() {
         let mut executor = RecordingExecutor::with_stdout("Id=42\n");
         let output = executor
-            .capture("loginctl", ["show-session", "self"])
+            .capture("loginctl", &["show-session", "self"])
             .expect("recorded output");
         assert!(output.status.success());
         assert_eq!(String::from_utf8_lossy(&output.stdout), "Id=42\n");

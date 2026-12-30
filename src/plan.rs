@@ -46,6 +46,8 @@ pub struct StagePlan {
     pub stage: &'static str,
     pub timeout_ms: Option<u64>,
     pub on_failure: FailureOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -62,34 +64,61 @@ pub fn build(session_type: SessionType, ready_timeout_ms: u64) -> SessionPlan {
                 stage: "wm",
                 timeout_ms: Some(1000),
                 on_failure: FailureOutcome::Abort,
+                outcome: None,
             },
             StagePlan {
                 stage: "ready-wait",
                 timeout_ms: Some(ready_timeout_ms),
                 on_failure: FailureOutcome::ExitNotReady,
+                outcome: None,
             },
             StagePlan {
                 stage: "shell",
                 timeout_ms: Some(1000),
                 on_failure: FailureOutcome::Degrade,
+                outcome: None,
             },
             StagePlan {
                 stage: "probe",
-                timeout_ms: Some(1000),
+                timeout_ms: Some(2000),
                 on_failure: FailureOutcome::Recover,
+                outcome: None,
             },
             StagePlan {
                 stage: "autostart",
                 timeout_ms: Some(60_000),
                 on_failure: FailureOutcome::Continue,
+                outcome: None,
             },
             StagePlan {
                 stage: "ready",
                 timeout_ms: None,
                 on_failure: FailureOutcome::Abort,
+                outcome: None,
+            },
+            StagePlan {
+                stage: "suspend",
+                timeout_ms: None,
+                on_failure: FailureOutcome::Continue,
+                outcome: None,
             },
         ],
     }
+}
+
+pub fn with_dry_run_outcomes(
+    mut plan: SessionPlan,
+    probe: &'static str,
+    suspend: &'static str,
+) -> SessionPlan {
+    for stage in &mut plan.stages {
+        match stage.stage {
+            "probe" => stage.outcome = Some(probe),
+            "suspend" => stage.outcome = Some(suspend),
+            _ => {}
+        }
+    }
+    plan
 }
 
 #[cfg(test)]
@@ -111,13 +140,27 @@ mod tests {
         let names: Vec<&str> = plan.stages.iter().map(|stage| stage.stage).collect();
         assert_eq!(
             names,
-            ["wm", "ready-wait", "shell", "probe", "autostart", "ready"]
+            [
+                "wm",
+                "ready-wait",
+                "shell",
+                "probe",
+                "autostart",
+                "ready",
+                "suspend"
+            ]
         );
         assert_eq!(plan.session, "wayland");
         assert_eq!(plan.stages[1].timeout_ms, Some(15_000));
         assert_eq!(plan.stages[1].on_failure, FailureOutcome::ExitNotReady);
         assert_eq!(plan.stages[3].on_failure, FailureOutcome::Recover);
         assert_eq!(plan.stages[5].timeout_ms, None);
+        assert_eq!(plan.stages[6].timeout_ms, None);
+        assert_eq!(plan.stages[6].on_failure, FailureOutcome::Continue);
+        assert!(
+            plan.stages.iter().all(|stage| stage.outcome.is_none()),
+            "a bare plan carries no dry-run outcomes"
+        );
     }
 
     #[test]
@@ -130,5 +173,24 @@ mod tests {
         assert_eq!(value["stages"][1]["on_failure"], "exit-3");
         assert_eq!(value["stages"][4]["on_failure"], "continue");
         assert_eq!(value["stages"][5]["timeout_ms"], serde_json::Value::Null);
+        assert_eq!(value["stages"][6]["stage"], "suspend");
+        assert!(value["stages"][0].get("outcome").is_none());
+    }
+
+    #[test]
+    fn dry_run_outcomes_annotate_only_probe_and_suspend() {
+        let plan = with_dry_run_outcomes(build(SessionType::Wayland, 15_000), "ping", "degraded");
+        let value: serde_json::Value = serde_json::to_value(&plan).expect("serialize plan");
+        assert_eq!(value["stages"][3]["outcome"], "ping");
+        assert_eq!(value["stages"][6]["outcome"], "degraded");
+        assert!(value["stages"][0].get("outcome").is_none());
+        assert!(value["stages"][5].get("outcome").is_none());
+        let empty = with_dry_run_outcomes(build(SessionType::X11, 1_000), "unavailable", "ready");
+        let probe = empty
+            .stages
+            .iter()
+            .find(|stage| stage.stage == "probe")
+            .expect("probe stage");
+        assert_eq!(probe.outcome, Some("unavailable"));
     }
 }

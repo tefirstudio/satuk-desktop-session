@@ -1,9 +1,12 @@
 mod common;
 
 use std::fs;
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::thread;
 use std::time::Duration;
 
 const SESSION_BIN: &str = env!("CARGO_BIN_EXE_satuk-session");
@@ -342,10 +345,16 @@ fn autostart_entry_launches_after_ready() {
 }
 
 #[test]
-fn plan_prints_the_startup_graph() {
+fn plan_prints_the_startup_graph_with_dry_run_outcomes() {
+    let absent_bus = common::make_temp_dir("plan-bus").join("absent.socket");
     let output = Command::new(SESSION_BIN)
         .arg("plan")
         .arg("wayland")
+        .env(
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            format!("unix:path={}", absent_bus.display()),
+        )
+        .env_remove("SATUK_SOCKET")
         .output()
         .expect("run plan");
     assert!(output.status.success());
@@ -360,8 +369,59 @@ fn plan_prints_the_startup_graph() {
         .collect();
     assert_eq!(
         stages,
-        ["wm", "ready-wait", "shell", "probe", "autostart", "ready"]
+        [
+            "wm",
+            "ready-wait",
+            "shell",
+            "probe",
+            "autostart",
+            "ready",
+            "suspend"
+        ]
     );
+    assert!(value["stages"][0].get("outcome").is_none());
+    assert_eq!(value["stages"][3]["outcome"], "unavailable");
+    assert_eq!(value["stages"][6]["outcome"], "degraded");
+    common::remove_dir(absent_bus.parent().expect("parent"));
+}
+
+#[test]
+fn plan_dry_run_detects_a_ponging_socket() {
+    let runtime = common::make_temp_dir("plan-ping");
+    let socket = runtime.join("satuk-desktop").join("plan.sock");
+    fs::create_dir_all(socket.parent().expect("socket parent")).expect("socket directory");
+    let listener = UnixListener::bind(&socket).expect("bind plan socket");
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buffer = [0u8; 256];
+            let _ = stream.read(&mut buffer);
+            let _ = stream.write_all(b"{\"Reply\":{\"Ok\":{\"id\":1,\"body\":\"Pong\"}}}\n");
+            let _ = stream.flush();
+        }
+    });
+    let absent_bus = runtime
+        .parent()
+        .expect("runtime parent")
+        .join("absent.socket");
+    let output = Command::new(SESSION_BIN)
+        .arg("plan")
+        .arg("x11")
+        .env("SATUK_SOCKET", &socket)
+        .env(
+            "DBUS_SYSTEM_BUS_ADDRESS",
+            format!("unix:path={}", absent_bus.display()),
+        )
+        .output()
+        .expect("run plan with a ponging socket");
+    assert!(output.status.success());
+    let value: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).expect("plan json");
+    assert_eq!(value["session"], "x11");
+    assert_eq!(value["stages"][3]["outcome"], "ping");
+    assert_eq!(value["stages"][6]["outcome"], "degraded");
+    common::remove_dir(&runtime);
 }
 
 #[test]

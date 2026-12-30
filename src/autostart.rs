@@ -8,6 +8,7 @@ use crate::launch::{self, ParsedCommand};
 use crate::locale::Locale;
 
 pub const MAX_DELAY_SECS: u64 = 60;
+pub const SUSPEND_SENSITIVE_KEY: &str = "X-Satuk-SuspendSensitive";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutostartDirectories {
@@ -63,6 +64,7 @@ pub struct ResolvedAutostart {
     pub display_name: Option<String>,
     pub command: ParsedCommand,
     pub delay: Option<Duration>,
+    pub suspend_sensitive: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,11 +167,13 @@ fn resolve_path(
         .value("Desktop Entry", "X-GNOME-Autostart-Delay")
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(|seconds| Duration::from_secs(seconds.min(MAX_DELAY_SECS)));
+    let suspend_sensitive = boolean_flag(&entry, SUSPEND_SENSITIVE_KEY) == Some(true);
     Ok(ResolvedAutostart {
         label: label.to_string(),
         display_name: entry.display_name(locale),
         command,
         delay,
+        suspend_sensitive,
     })
 }
 

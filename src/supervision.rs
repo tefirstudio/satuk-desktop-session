@@ -17,6 +17,7 @@ use crate::control::{self, ControlAction};
 use crate::environment;
 use crate::launch::{self, ParsedCommand};
 use crate::locale::Locale;
+use crate::lock::{self, LogindBus};
 use crate::plan::SessionType;
 use crate::ready;
 use crate::timeline::Timeline;
@@ -120,6 +121,7 @@ struct Session {
     flags: Flags,
     locale: Locale,
     timeline: Timeline,
+    executor: control::SystemExecutor,
     variables: Vec<(String, String)>,
     wm_socket: Option<PathBuf>,
     control_path: Option<PathBuf>,
@@ -220,6 +222,7 @@ pub fn run_session(session_type: SessionType, flags: Flags) -> i32 {
         flags,
         locale,
         timeline,
+        executor: control::SystemExecutor,
         variables,
         wm_socket,
         control_path,
@@ -488,11 +491,11 @@ impl Session {
                     );
                     return WmWaitOutcome::Stop(StopReason::Signal);
                 }
-                Ok(SessionEvent::Control(mut stream)) => {
-                    if self.handle_control(&mut stream) == ControlAction::Logout {
-                        return WmWaitOutcome::Stop(StopReason::LogoutRequest);
-                    }
-                }
+                Ok(SessionEvent::Control(mut stream)) => match self.handle_control(&mut stream) {
+                    ControlAction::Logout => return WmWaitOutcome::Stop(StopReason::LogoutRequest),
+                    ControlAction::Lock => self.handle_lock_request(),
+                    ControlAction::Ignore => {}
+                },
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return WmWaitOutcome::Timeout,
             }
@@ -530,11 +533,11 @@ impl Session {
                     );
                     return ProbeOutcome::Logout("signal");
                 }
-                Ok(SessionEvent::Control(mut stream)) => {
-                    if self.handle_control(&mut stream) == ControlAction::Logout {
-                        return ProbeOutcome::Logout("logout-request");
-                    }
-                }
+                Ok(SessionEvent::Control(mut stream)) => match self.handle_control(&mut stream) {
+                    ControlAction::Logout => return ProbeOutcome::Logout("logout-request"),
+                    ControlAction::Lock => self.handle_lock_request(),
+                    ControlAction::Ignore => {}
+                },
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => break,
             }
@@ -715,11 +718,11 @@ impl Session {
                     );
                     return self.logout("signal");
                 }
-                Ok(SessionEvent::Control(mut stream)) => {
-                    if self.handle_control(&mut stream) == ControlAction::Logout {
-                        return self.logout("logout-request");
-                    }
-                }
+                Ok(SessionEvent::Control(mut stream)) => match self.handle_control(&mut stream) {
+                    ControlAction::Logout => return self.logout("logout-request"),
+                    ControlAction::Lock => self.handle_lock_request(),
+                    ControlAction::Ignore => {}
+                },
                 Err(RecvTimeoutError::Timeout) => {
                     self.fire_pending_launches();
                 }
@@ -983,12 +986,22 @@ impl Session {
             .unwrap_or_else(|| vec![environment::DESKTOP_NAME.to_string()])
     }
 
+    fn handle_lock_request(&mut self) {
+        let mut bus = LogindBus;
+        lock::perform(&mut self.executor, &mut bus, &self.timeline);
+    }
+
     fn handle_control(&self, stream: &mut std::os::unix::net::UnixStream) -> ControlAction {
         match control::read_request(stream) {
             Ok(request) if request == control::REQUEST => {
                 self.timeline.emit("control", "control-logout", None);
                 control::respond(stream, "ok");
                 ControlAction::Logout
+            }
+            Ok(request) if request == control::LOCK_REQUEST => {
+                self.timeline.emit("control", "control-lock", None);
+                control::respond(stream, "ok");
+                ControlAction::Lock
             }
             Ok(_) => {
                 self.timeline.emit("control", "control-rejected", None);

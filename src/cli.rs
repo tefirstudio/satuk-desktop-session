@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use crate::control::{self, Executor, PowerAction, SystemExecutor};
 use crate::environment;
 use crate::locale::{Catalog, Locale};
+use crate::lock::{self, LockOutcome, LogindBus};
 use crate::plan::{self, SessionType};
 use crate::supervision::{self, Flags};
 
@@ -57,6 +58,7 @@ pub fn run(arguments: &[OsString]) -> i32 {
             }
         }
         "logout" => command_logout(&locale),
+        "lock" => run_lock_command(&locale),
         action if PowerAction::parse(action).is_some() => {
             let action = PowerAction::parse(action).expect("checked above");
             run_power_action(action, &locale)
@@ -159,6 +161,31 @@ fn command_logout(locale: &Locale) -> i32 {
                 "error.logout_failed",
                 &[("path", &path.to_string_lossy())],
             );
+            eprintln!("{message}");
+            1
+        }
+    }
+}
+
+fn run_lock_command(locale: &Locale) -> i32 {
+    let catalog = Catalog::global();
+    let timeline = crate::timeline::Timeline::from_environment(std::process::id());
+    let mut executor = SystemExecutor;
+    let mut bus = LogindBus;
+    match lock::perform(&mut executor, &mut bus, &timeline) {
+        LockOutcome::Bus | LockOutcome::Loginctl(0) => 0,
+        LockOutcome::Loginctl(code) => {
+            let code_text = code.to_string();
+            let message = catalog.message(
+                locale,
+                "error.action_failed",
+                &[("program", "loginctl"), ("code", &code_text)],
+            );
+            eprintln!("{message}");
+            code
+        }
+        LockOutcome::Unavailable => {
+            let message = catalog.message(locale, "error.lock_unavailable", &[]);
             eprintln!("{message}");
             1
         }

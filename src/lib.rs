@@ -7,6 +7,7 @@ pub mod desktopfile;
 pub mod environment;
 pub mod launch;
 pub mod locale;
+pub mod lock;
 pub mod plan;
 pub mod ready;
 pub mod supervision;

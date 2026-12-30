@@ -7,6 +7,7 @@ use std::process::Command;
 use std::time::Duration;
 
 pub const REQUEST: &str = "logout";
+pub const LOCK_REQUEST: &str = "lock";
 const REQUEST_BUFFER: usize = 128;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -113,11 +114,13 @@ impl PowerAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlAction {
     Logout,
+    Lock,
     Ignore,
 }
 
 pub trait Executor {
     fn execute(&mut self, program: &str, arguments: &[&str]) -> io::Result<i32>;
+    fn capture(&mut self, program: &str, arguments: &[&str]) -> io::Result<std::process::Output>;
 }
 
 pub struct SystemExecutor;
@@ -126,6 +129,10 @@ impl Executor for SystemExecutor {
     fn execute(&mut self, program: &str, arguments: &[&str]) -> io::Result<i32> {
         let status = Command::new(program).args(arguments).status()?;
         Ok(status.code().unwrap_or(1))
+    }
+
+    fn capture(&mut self, program: &str, arguments: &[&str]) -> io::Result<std::process::Output> {
+        Command::new(program).args(arguments).output()
     }
 }
 
@@ -172,6 +179,7 @@ mod tests {
     struct RecordingExecutor {
         calls: Vec<(String, Vec<String>)>,
         outcome: Result<i32, String>,
+        stdout: Option<String>,
     }
 
     impl RecordingExecutor {
@@ -179,6 +187,15 @@ mod tests {
             RecordingExecutor {
                 calls: Vec::new(),
                 outcome: Ok(0),
+                stdout: None,
+            }
+        }
+
+        fn with_stdout(stdout: &str) -> RecordingExecutor {
+            RecordingExecutor {
+                calls: Vec::new(),
+                outcome: Ok(0),
+                stdout: Some(stdout.to_string()),
             }
         }
     }
@@ -191,6 +208,24 @@ mod tests {
             ));
             self.outcome.clone().map_err(std::io::Error::other)
         }
+
+        fn capture(
+            &mut self,
+            program: &str,
+            arguments: &[&str],
+        ) -> io::Result<std::process::Output> {
+            self.calls.push((
+                program.to_string(),
+                arguments.iter().map(|value| value.to_string()).collect(),
+            ));
+            let status =
+                std::os::unix::process::ExitStatusExt::from_raw(self.outcome.clone().unwrap_or(1));
+            Ok(std::process::Output {
+                status,
+                stdout: self.stdout.clone().unwrap_or_default().into_bytes(),
+                stderr: Vec::new(),
+            })
+        }
     }
 
     #[test]
@@ -202,6 +237,25 @@ mod tests {
         assert_eq!(executor.calls.len(), 1);
         assert_eq!(executor.calls[0].0, "loginctl");
         assert_eq!(executor.calls[0].1, ["lock-session"]);
+    }
+
+    #[test]
+    fn capture_returns_recorded_stdout_without_execution() {
+        let mut executor = RecordingExecutor::with_stdout("Id=42\n");
+        let output = executor
+            .capture("loginctl", &["show-session", "self"])
+            .expect("recorded output");
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "Id=42\n");
+        assert_eq!(executor.calls.len(), 1);
+        assert_eq!(executor.calls[0].1, ["show-session", "self"]);
+    }
+
+    #[test]
+    fn control_requests_cover_logout_and_lock() {
+        assert_eq!(REQUEST, "logout");
+        assert_eq!(LOCK_REQUEST, "lock");
+        assert_ne!(REQUEST, LOCK_REQUEST);
     }
 
     #[test]
